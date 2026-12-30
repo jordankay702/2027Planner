@@ -72,7 +72,18 @@ textarea{resize:vertical}
 .exercise:last-child{border:0}
 .exercise strong{display:block;margin-bottom:5px}
 .exercise small{color:var(--muted)}
-.exercise input{width:100px;margin:8px 7px 0 0}
+.exercise input{width:100px;margin:8px 7px 0 0}\n .exercise-history{margin:9px 0 12px;padding:10px 12px;background:#f3f5f0;border:1px solid #e4e9e0;border-radius:10px;font-size:11px;color:#596052}
+.exercise-history strong{display:block;margin-bottom:3px;font-size:11px;color:#435440}
+.exercise-history small{display:block;color:#626b5d;line-height:1.6}
+.history-trend{margin-top:5px;color:#466447;font-weight:700}
+.set-entry-head,.set-entry{display:grid;grid-template-columns:42px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
+.set-entry-head{font-size:11px;color:var(--muted);padding:3px 0}
+.set-entry{margin-bottom:4px}
+.set-number{font-size:12px;color:var(--muted);padding-left:12px}
+.exercise .set-entry input{width:100%;min-width:0;margin:3px 0;padding:9px 10px}
+.exercise>label{display:block;margin-top:8px}
+.exercise>input{width:100%;margin-top:3px}
+
 .inline-check{width:auto!important;margin-right:7px}
 .divider{height:1px;background:var(--line);margin:15px 0}
 .day{padding:15px 0;border-bottom:1px solid var(--line)}
@@ -438,24 +449,59 @@ function scheduleWorkout(i){
  s.date=d;s.status="Scheduled";save();
 }
 function missWorkout(i){getActiveBlock().sessions[i].status="Missed";save()}
+function exercisePrescriptionSets(prescription){
+ const m=String(prescription||"").match(/(\\d+)\\s*[×xX]\\s*(\\d+)/);
+ return m?{count:Math.max(1,Math.min(12,Number(m[1]))),reps:m[2]}:{count:1,reps:""};
+}
+function exerciseHistory(name,currentSession){
+ const entries=[];
+ (data.blocks||[]).forEach(block=>(block.sessions||[]).forEach(session=>{
+  if(session===currentSession)return;
+  const log=session.logs&&session.logs[name];
+  if(!log)return;
+  const sets=Array.isArray(log.sets)?log.sets:[];
+  const meaningful=sets.filter(x=>x&&(x.weight!==""||x.reps!==""));
+  if(!meaningful.length&&(log.weight||log.reps))meaningful.push({weight:log.weight||"",reps:log.reps||""});
+  if(meaningful.length)entries.push({date:session.date||"",week:session.week,type:session.type,sets:meaningful,status:session.status||""});
+ }));
+ return entries.sort((a,b)=>(b.date||"").localeCompare(a.date||""));
+}
+function workoutHistoryMarkup(name,currentSession){
+ const history=exerciseHistory(name,currentSession);
+ if(!history.length)return '<div class="exercise-history">No previous entries yet. Your past weights and reps will appear here after you log this exercise.</div>';
+ const latest=history[0],oldest=history[history.length-1];
+ const format=e=>e.sets.map((x,j)=>`Set ${j+1}: ${esc(x.weight||"—")} × ${esc(x.reps||"—")}`).join(" · ");
+ let trend="";
+ const first=Number(oldest.sets[0]?.weight),last=Number(latest.sets[0]?.weight);
+ if(Number.isFinite(first)&&Number.isFinite(last)&&oldest.sets[0]?.weight!==""&&latest.sets[0]?.weight!==""){
+  trend=last>first?"Weight is up since your earliest logged session.":last<first?"Weight is down since your earliest logged session.":"Weight matches your earliest logged session.";
+ }
+ return `<div class="exercise-history"><strong>Previous performance</strong><div>${latest.date?dateText(latest.date):"Earlier session"} · ${esc(latest.type||"Workout")}</div><small>${format(latest)}</small>${history.length>1?`<div class="sub" style="margin-top:5px">Earlier: ${oldest.date?dateText(oldest.date):"Prior session"} · ${format(oldest)}</div>`:""}${trend?`<div class="history-trend">${trend}</div>`:""}</div>`;
+}
 function openWorkout(i){
  const s=getActiveBlock().sessions[i],p=workoutExercises(s.type,s.week);
+ s.logs=s.logs||{};
  let html=`<button class="btn secondary small" onclick="showPage('fitness')">← Back</button>
  <h2>Week ${s.week} · ${esc(s.type)}</h2><p class="sub">${s.date?dateText(s.date):"Unscheduled"}</p>`;
  for(const group of ["warm","lift","core"]){
   if(!p[group]||!p[group].length)continue;
   html+=`<h3>${group==="warm"?"Warm-up":group==="lift"?"Working sets":"Core"}</h3>`;
-  p[group].forEach(([name,prescription],j)=>{
-   const key=name;
-   const log=s.logs[key]||{};
-   html+=`<div class="exercise"><strong>${esc(name)}</strong>
-    <small>${esc(prescription)}</small><br>
-    <label>Weight</label><input value="${esc(log.weight||"")}" placeholder="Weight"
-     onchange="saveExercise(${i},'${esc(key)}','weight',this.value)">
-    <label>Reps</label><input value="${esc(log.reps||"")}" placeholder="Reps"
-     onchange="saveExercise(${i},'${esc(key)}','reps',this.value)">
-    <label>Notes</label><input value="${esc(log.notes||"")}" placeholder="Optional"
-     onchange="saveExercise(${i},'${esc(key)}','notes',this.value)">
+  p[group].forEach(([name,prescription])=>{
+   const log=s.logs[name]||{},parsed=exercisePrescriptionSets(prescription);
+   const saved=Array.isArray(log.sets)?log.sets:[];
+   html+=`<div class="exercise"><strong>${esc(name)}</strong><small>${esc(prescription)}</small>
+    ${workoutHistoryMarkup(name,s)}
+    <div class="set-entry-head"><span>Set</span><span>Weight</span><span>Reps</span></div>`;
+   for(let set=0;set<parsed.count;set++){
+    const prior=saved[set]||{};
+    const legacy=set===0&&!saved.length?log:{};
+    const weight=prior.weight??legacy.weight??"",reps=prior.reps??legacy.reps??parsed.reps;
+    html+=`<div class="set-entry"><span class="set-number">${set+1}</span>
+     <input aria-label="${esc(name)} set ${set+1} weight" inputmode="decimal" value="${esc(weight)}" placeholder="Weight" oninput="saveExerciseSet(${i},'${encodeURIComponent(name).replace(/'/g,"%27")}',${set},'weight',this.value)">
+     <input aria-label="${esc(name)} set ${set+1} reps" inputmode="numeric" value="${esc(reps)}" placeholder="Reps" oninput="saveExerciseSet(${i},'${encodeURIComponent(name).replace(/'/g,"%27")}',${set},'reps',this.value)">
+    </div>`;
+   }
+   html+=`<label>Exercise notes</label><input value="${esc(log.notes||"")}" placeholder="Optional notes" oninput="saveExerciseNote(${i},'${encodeURIComponent(name).replace(/'/g,"%27")}',this.value)">
    </div>`;
   });
  }
@@ -466,8 +512,17 @@ function openWorkout(i){
  <button class="btn" onclick="completeWorkout(${i})">Save completed workout</button>`;
  document.getElementById("pageContent").innerHTML=`<div class="card">${html}</div>`;
 }
-function saveExercise(i,name,field,value){
- const s=getActiveBlock().sessions[i];s.logs[name]||={};s.logs[name][field]=value;
+function saveExerciseSet(i,encodedName,setIndex,field,value){
+ const s=getActiveBlock().sessions[i],name=decodeURIComponent(encodedName);
+ s.logs=s.logs||{};s.logs[name]||={};const log=s.logs[name];
+ log.sets=Array.isArray(log.sets)?log.sets:[];
+ while(log.sets.length<=setIndex)log.sets.push({weight:"",reps:""});
+ log.sets[setIndex][field]=value;
+ localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+}
+function saveExerciseNote(i,encodedName,value){
+ const s=getActiveBlock().sessions[i],name=decodeURIComponent(encodedName);
+ s.logs=s.logs||{};s.logs[name]||={};s.logs[name].notes=value;
  localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
 }
 function completeWorkout(i){
@@ -1473,7 +1528,7 @@ render();
     ['Aim for a consistent bedtime','Sleep & recovery'],['Create a screen-free wind-down','Sleep & recovery'],['Record sleep and recovery','Sleep & recovery'],['Get outside in the morning','Wellness'],['Take a mindful pause','Wellness'],
     ['Write a short journal entry','Wellness'],['Do one small reset of my space','Wellness'],['Review the week ahead','Planning'],['Plan meals before grocery shopping','Planning'],['Complete a preconception preparation task','Preconception']
   ];
-  window.habitsPage=function(){const d=selectedDay,active=data.habits.filter(h=>!h.paused),paused=data.habits.filter(h=>h.paused),completed=active.filter(h=>(h.completedDates||[]).includes(d)||h.doneDate===d).length;return `<div class="card"><div class="row" style="justify-content:space-between"><h2>Daily habits</h2><button class="btn" onclick="addHabitEnhanced()">＋ Add custom habit</button></div>${dateNav(d)}<div class="stat">${completed}/${active.length}</div>${active.map(h=>`<div class="exercise"><label class="task-line"><input type="checkbox" ${((h.completedDates||[]).includes(d)||h.doneDate===d)?'checked':''} onchange="toggleHabitForDate('${h.id}','${d}',this.checked)"><span><strong>${escv(h.name)}</strong><small>${escv(h.category||'Personal')}${h.frequency?' · '+escv(h.frequency):''}</small></span></label><button class="btn ghost small" onclick="editHabit('${h.id}')">Edit</button><button class="btn secondary small" onclick="pauseHabit('${h.id}')">Pause</button><button class="btn danger small" onclick="deleteHabit('${h.id}')">Remove</button></div>`).join('')||'<p class="empty">Add only habits that genuinely support your days.</p>'}${paused.length?`<details><summary>Paused habits (${paused.length})</summary>${paused.map(h=>`<div class="exercise"><strong>${escv(h.name)}</strong><button class="btn secondary small" onclick="pauseHabit('${h.id}')">Resume</button></div>`).join('')}</details>`:''}</div><div class="card"><h2>Habit library</h2><p class="sub">Choose only what is useful. Suggestions are not automatically activated.</p><div class="grid">${habitLibrary.filter(([name])=>!data.habits.some(h=>h.name===name)).map(([name,category])=>`<div class="exercise"><strong>${escv(name)}</strong><small>${escv(category)}</small><button class="btn secondary small" onclick="addHabitFromLibrary('${encodeURIComponent(name)}','${category}')">Add habit</button></div>`).join('')||'<p class="empty">You have added all suggested habits.</p>'}</div></div><div class="card"><h2>Consistency · last 7 days</h2><div class="bar-chart">${weekDays(monday(d)).map(day=>{const n=active.filter(h=>(h.completedDates||[]).includes(day)||h.doneDate===day).length;return `<div><i style="height:${n/Math.max(1,active.length)*100}%"></i><small>${new Date(day+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'})}</small><b>${n}/${active.length}</b></div>`}).join('')}</div><p class="sub">No streak penalties. Missed days remain blank.</p></div><div class="card"><h2>Goals</h2><button class="btn secondary small" onclick="addGoal()">＋ Add goal</button>${data.goals.map(g=>`<div class="exercise"><strong>${escv(g.name)}</strong><small>${escv(g.target||'No target')} · ${escv(g.progress||'No progress note')}</small><button class="btn secondary small" onclick="updateGoal('${g.id}')">Update progress</button></div>`).join('')||'<p class="empty">No goals yet.</p>'}</div>`};
+  window.habitsPage=function(){const d=selectedDay,active=data.habits.filter(h=>!h.paused),paused=data.habits.filter(h=>h.paused),completed=active.filter(h=>(h.completedDates||[]).includes(d)||h.doneDate===d).length;return `<div class="card"><div class="row" style="justify-content:space-between"><h2>Daily habits</h2><button class="btn" onclick="addHabitEnhanced()">＋ Add custom habit</button></div>${dateNav(d)}<div class="stat">${completed}/${active.length}</div>${active.map(h=>`<div class="exercise"><label class="task-line"><input type="checkbox" ${((h.completedDates||[]).includes(d)||h.doneDate===d)?'checked':''} onchange="toggleHabitForDate('${h.id}','${d}',this.checked)"><span><strong>${escv(h.name)}</strong><small>${escv(h.category||'Personal')}${h.frequency?' · '+escv(h.frequency):''}</small></span></label><button class="btn ghost small" onclick="editHabit('${h.id}')">Edit</button><button class="btn secondary small" onclick="pauseHabit('${h.id}')">Pause</button><button class="btn danger small" onclick="deleteHabit('${h.id}')">Remove</button></div>`).join('')||'<p class="empty">Add only habits that genuinely support your days.</p>'}${paused.length?`<details><summary>Paused habits (${paused.length})</summary>${paused.map(h=>`<div class="exercise"><strong>${escv(h.name)}</strong><button class="btn secondary small" onclick="pauseHabit('${h.id}')">Resume</button></div>`).join('')}</details>`:''}</div><div class="card"><h2>Habit library</h2><p class="sub">Choose only what is useful. Suggestions are not automatically activated.</p><div class="grid">${habitLibrary.filter(([name])=>!data.habits.some(h=>h.name===name)).map(([name,category])=>`<div class="exercise"><strong>${escv(name)}</strong><small>${escv(category)}</small><button class="btn secondary small" onclick="addHabitFromLibrary('${encodeURIComponent(name).replace(/'/g,"%27")}','${category}')">Add habit</button></div>`).join('')||'<p class="empty">You have added all suggested habits.</p>'}</div></div><div class="card"><h2>Consistency · last 7 days</h2><div class="bar-chart">${weekDays(monday(d)).map(day=>{const n=active.filter(h=>(h.completedDates||[]).includes(day)||h.doneDate===day).length;return `<div><i style="height:${n/Math.max(1,active.length)*100}%"></i><small>${new Date(day+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'})}</small><b>${n}/${active.length}</b></div>`}).join('')}</div><p class="sub">No streak penalties. Missed days remain blank.</p></div><div class="card"><h2>Goals</h2><button class="btn secondary small" onclick="addGoal()">＋ Add goal</button>${data.goals.map(g=>`<div class="exercise"><strong>${escv(g.name)}</strong><small>${escv(g.target||'No target')} · ${escv(g.progress||'No progress note')}</small><button class="btn secondary small" onclick="updateGoal('${g.id}')">Update progress</button></div>`).join('')||'<p class="empty">No goals yet.</p>'}</div>`};
   window.addHabitFromLibrary=(encoded,category)=>{const name=decodeURIComponent(encoded);if(data.habits.some(h=>h.name===name))return;data.habits.push({id:uid(),name,category,frequency:'Daily',completedDates:[],paused:false});save()};
   window.pauseHabit=id=>{const h=data.habits.find(x=>x.id===id);if(!h)return;h.paused=!h.paused;save()};
   // Journal prompts are optional and editable; mood remains optional.
