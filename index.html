@@ -4793,22 +4793,47 @@ window.openWorkout=function(i){
 (function(){
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
+/* Foods you typed in by hand before this existed (or without the save step) become saved foods too, using their most recent entry that has nutrition values. */
+function addSaved(name,entry){
+  const n=entry.nutrients||{},g=Number(entry.grams),keys=Object.keys(n).filter(k=>Number.isFinite(Number(n[k])));
+  if(!name||!keys.length||!(g>0))return false;
+  data.customFoodComposition=data.customFoodComposition||[];
+  if(data.customFoodComposition.some(f=>f&&String(f.name).toLowerCase()===String(name).toLowerCase()))return false;
+  const per100={};keys.forEach(k=>{per100[k]=Math.round(Number(n[k])*100/g*1000)/1000});
+  data.customFoodComposition.push({id:uid(),name,n:per100,servingG:g,source:'Saved from your food log',savedAt:new Date().toISOString()});
+  return true;
+}
+window.backfillSavedFoods=function(){
+  try{
+    const latest=new Map();
+    (data.foodLogs||[]).forEach(f=>{if(f&&f.source==='manual entry'&&f.name){const k=String(f.name).toLowerCase(),c=latest.get(k),at=(f.date||'')+'T'+String(f.loggedAt||'');
+      if(Object.keys(f.nutrients||{}).length&&(!c||at>c.at))latest.set(k,{f,at})}});
+    let added=0;latest.forEach(v=>{if(addSaved(v.f.name,v.f))added++});
+    if(added){save()}
+    return added;
+  }catch(e){console.error('backfill foods',e);return 0}
+};
+backfillSavedFoods();
+
 const prevSave=window.saveFoodLogEntry;
 window.saveFoodLogEntry=function(){
   const nameEl=$('flName'),gEl=$('flGrams');
+  /* a food that is not in the reference list and has no nutrition typed in would count as zero: ask first */
+  try{
+    const nm=nameEl?nameEl.value.trim():'',gg=gEl?parseFloat(gEl.value):NaN,man=$('flManual');
+    if(nm&&gg>0&&man&&man.style.display!=='none'){
+      const any=[...man.querySelectorAll('input')].some(i=>i.value!=='');
+      if(!any&&!confirm('You haven’t entered any nutrition values for “'+nm+'”, so it will count as unknown in your totals and can’t be remembered for next time.\n\nOK = log it anyway. Cancel = go back and open “Enter nutrients manually”.')){if(man)man.open=true;return}
+    }
+  }catch(e){}
+  
   const name=nameEl?nameEl.value.trim():'',g=gEl?parseFloat(gEl.value):NaN,before=(data.foodLogs||[]).length;
   prevSave();
   try{
     if((data.foodLogs||[]).length<=before||!name||!(g>0))return;
     const e=data.foodLogs[data.foodLogs.length-1];
     if(!e||e.source!=='manual entry')return;
-    const n=e.nutrients||{},keys=Object.keys(n).filter(k=>Number.isFinite(Number(n[k])));if(!keys.length)return;
-    data.customFoodComposition=data.customFoodComposition||[];
-    const low=name.toLowerCase();
-    if(data.customFoodComposition.some(f=>f&&String(f.name).toLowerCase()===low))return;
-    const per100={};keys.forEach(k=>{per100[k]=Math.round(Number(n[k])*100/g*1000)/1000});
-    data.customFoodComposition.push({id:uid(),name,n:per100,servingG:g,source:'Saved from your food log',savedAt:new Date().toISOString()});
-    save();toast('Saved “'+name+'” to your foods. Find it by typing its name next time.');
+    if(addSaved(name,e)){save();toast('Saved “'+name+'” to your foods. Find it by typing its name next time.')}
   }catch(err){console.error('save food',err)}
 };
 
@@ -4828,11 +4853,14 @@ function quickList(){
   return out.slice(0,10);
 }
 window._flQuick=[];
+const foodByNameSafe=n=>{try{return (window.recipeNutritionCalculator.foods||[]).some(f=>f.name.toLowerCase()===String(n).toLowerCase())||(data.customFoodComposition||[]).some(f=>f&&String(f.name).toLowerCase()===String(n).toLowerCase())}catch(e){return false}};
 window.flQuick=function(i){
   const q=window._flQuick[i];if(!q)return;
   $('flName').value=q.name;if(q.grams)$('flGrams').value=q.grams;
   if(q.meal&&$('flMeal'))$('flMeal').value=q.meal;
-  flUpdate();$('flGrams').scrollIntoView({block:'center',behavior:'smooth'});
+  flUpdate();
+  if(!foodByNameSafe(q.name)&&$('flManual')){$('flManual').style.display='block';$('flManual').open=true}
+  $('flGrams').scrollIntoView({block:'center',behavior:'smooth'});
 };
 const prevNP=window.nutritionPage;
 window.nutritionPage=function(){
